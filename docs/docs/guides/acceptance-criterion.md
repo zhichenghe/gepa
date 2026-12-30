@@ -28,6 +28,30 @@ result = gepa.optimize(
 )
 ```
 
+### Leave-one-out improvement
+
+Pass a criterion object to require an improvement that survives removing any single
+example from the minibatch.
+
+```python
+from gepa.strategies.acceptance import LeaveOneOutAcceptance
+
+result = gepa.optimize(
+    ...,
+    acceptance_criterion=LeaveOneOutAcceptance(),
+)
+```
+
+For gains of `[1, 0, 0]`, the default criterion accepts but this criterion rejects:
+removing the first example leaves no gain. Gains of `[1, 0.5, -0.25]` pass even
+after removing the largest gain. Repeated IDs are removed together when IDs are
+available. Otherwise rows are treated as distinct. The criterion uses only the
+existing paired scores and rejects unpaired scores or fewer than two distinct examples.
+
+Use this when a full validation is expensive and gains confined to one example are
+unreliable. It can reject useful specialist changes, particularly with small batches
+or sparse rewards. It does not estimate statistical significance.
+
 ---
 
 ## Configuring in `optimize_anything`

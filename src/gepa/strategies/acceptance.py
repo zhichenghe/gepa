@@ -1,6 +1,8 @@
 # Copyright (c) 2025 Lakshya A Agrawal and the GEPA contributors
 # https://github.com/gepa-ai/gepa
 
+from collections import defaultdict
+from math import fsum, isfinite
 from typing import Protocol, runtime_checkable
 
 from gepa.core.state import GEPAState
@@ -64,3 +66,35 @@ class ImprovementOrEqualAcceptance:
         old_sum = sum(proposal.subsample_scores_before or [])
         new_sum = sum(proposal.subsample_scores_after or [])
         return new_sum >= old_sum
+
+
+class LeaveOneOutAcceptance:
+    """Require a positive paired gain after removing any one distinct minibatch example.
+
+    Repeated IDs are removed together. Without IDs, each row is treated as a separate
+    example. Fewer than two distinct examples cannot establish a robust improvement.
+    """
+
+    def should_accept(self, proposal: CandidateProposal, state: GEPAState) -> bool:
+        before = proposal.subsample_scores_before
+        after = proposal.subsample_scores_after
+        ids = proposal.subsample_indices
+        if not before or not after or len(before) != len(after):
+            return False
+        if ids is not None and len(ids) != len(before):
+            return False
+
+        grouped: dict[object, list[float]] = defaultdict(list)
+        for i, (old, new) in enumerate(zip(before, after, strict=True)):
+            gain = new - old
+            if not isfinite(gain):
+                return False
+            grouped[ids[i] if ids is not None else i].append(gain)
+        if len(grouped) < 2:
+            return False
+
+        # Removing the largest gain gives the worst leave-one-out sum.
+        # Sum the remainder directly to avoid cancellation against a large gain.
+        gains = [fsum(values) for values in grouped.values()]
+        gains.remove(max(gains))
+        return fsum(gains) > 0

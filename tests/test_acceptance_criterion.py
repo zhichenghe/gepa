@@ -8,6 +8,7 @@ from gepa.proposer.base import CandidateProposal, SubsampleEvaluation
 from gepa.strategies.acceptance import (
     AcceptanceCriterion,
     ImprovementOrEqualAcceptance,
+    LeaveOneOutAcceptance,
     StrictImprovementAcceptance,
 )
 
@@ -238,3 +239,31 @@ class TestSubsampleEvaluation:
         assert e.outputs == ["a", "b"]
         assert e.objective_scores == [{"acc": 0.5}, {"acc": 0.7}]
         assert e.trajectories == ["t1", "t2"]
+
+
+class TestLeaveOneOutAcceptance:
+    @pytest.mark.parametrize(
+        "before, after, expected",
+        [
+            ([0, 0, 0], [1, 0, 0], False),
+            ([0, 0, 1], [1, 1, 0], False),
+            ([0, 0, 0.25], [1, 0.5, 0], True),
+            ([0, 0], [1, 1e-18], True),
+            ([0], [1], False),
+            ([], [], False),
+            ([0, 0], [1], False),
+            ([0, 0], [1, float("nan")], False),
+        ],
+    )
+    def test_paired_improvement(self, mock_state, before, after, expected):
+        proposal = _make_proposal(before, after)
+        assert LeaveOneOutAcceptance().should_accept(proposal, mock_state) is expected
+
+    def test_remove_all_occurrences_of_one_example(self, mock_state):
+        proposal = _make_proposal([0, 0, 0], [1, 1, 0])
+        criterion = LeaveOneOutAcceptance()
+        assert criterion.should_accept(proposal, mock_state)
+        proposal.subsample_indices = ["a", "a", "b"]
+        assert not criterion.should_accept(proposal, mock_state)
+        proposal.subsample_indices = ["a", "b"]
+        assert not criterion.should_accept(proposal, mock_state)
