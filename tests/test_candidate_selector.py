@@ -10,6 +10,7 @@ from gepa.strategies.candidate_selector import (
     CurrentBestCandidateSelector,
     EpsilonGreedyCandidateSelector,
     ParetoCandidateSelector,
+    WeightedParetoCandidateSelector,
 )
 
 
@@ -178,3 +179,57 @@ class TestEpsilonGreedyCandidateSelector:
 
         # With epsilon=0.01, expect ~99% to be best
         assert best_count >= 90
+
+
+class TestWeightedParetoCandidateSelector:
+    @pytest.fixture
+    def state(self):
+        # A and B tie on "shared". Each program is also the sole winner of a
+        # different example, so all three survive the standard pruning pass.
+        def evaluation(a, b, c):
+            return ValsetEvaluation(
+                outputs_by_val_id={},
+                scores_by_val_id={"shared": a + b, "a": a, "b": b, "c": c},
+                objective_scores_by_val_id={"c": {"quality": c}},
+            )
+
+        state = GEPAState({"prompt": "A"}, evaluation(1.0, 0.0, 0.0))
+        state.update_state_with_new_program([0], {"prompt": "B"}, evaluation(0.0, 1.0, 0.0), None, 4, iteration_id="b")
+        state.update_state_with_new_program([0], {"prompt": "C"}, evaluation(0.0, 0.0, 1.0), None, 8, iteration_id="c")
+        return state
+
+    @pytest.mark.parametrize("weight", [1, 5])
+    def test_tied_front_splits_one_vote(self, state, weight):
+        selector = WeightedParetoCandidateSelector({"c": weight}, rng=random.Random(42))
+        original = state.get_pareto_front_mapping()
+        draws = [selector.select_candidate_idx(state) for _ in range(2000)]
+        # The shared key contributes half a vote each to A and B.
+        for idx, mass in enumerate([1.5, 1.5, weight]):
+            assert draws.count(idx) / len(draws) == pytest.approx(mass / (3 + weight), abs=0.04)
+        assert state.get_pareto_front_mapping() == original
+
+    def test_zero_weight_excludes_key_before_pruning(self, state):
+        # Without "a", A is redundant on "shared" and must be pruned.
+        selector = WeightedParetoCandidateSelector({"a": 0.0, "c": 0.0})
+        assert {selector.select_candidate_idx(state) for _ in range(20)} == {1}
+
+    def test_uses_frontier_keys_and_preserves_seeded_draws(self, state):
+        state.frontier_type = "hybrid"
+        weights = {("val_id", key): 0.0 for key in ("a", "b", "c")}
+        weights[("val_id", "shared")] = 1e308
+        weights[("objective", "quality")] = 1e308
+        first = WeightedParetoCandidateSelector(weights)
+        second = WeightedParetoCandidateSelector(weights, random.Random(0))
+        draws = [first.select_candidate_idx(state) for _ in range(40)]
+        assert draws == [second.select_candidate_idx(state) for _ in draws]
+        assert 2 in draws and len(set(draws)) == 2
+
+    @pytest.mark.parametrize("weight", [-1, float("inf"), float("nan")])
+    def test_invalid_weight(self, weight):
+        with pytest.raises(ValueError, match="finite and non-negative"):
+            WeightedParetoCandidateSelector({0: weight})
+
+    def test_no_active_front(self, state):
+        selector = WeightedParetoCandidateSelector(dict.fromkeys(state.get_pareto_front_mapping(), 0.0))
+        with pytest.raises(ValueError, match="positive weight"):
+            selector.select_candidate_idx(state)
