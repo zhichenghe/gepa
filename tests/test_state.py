@@ -16,7 +16,23 @@ from gepa.strategies.eval_policy import EvaluationPolicy, FullEvaluationPolicy
 
 
 @pytest.mark.parametrize("frontier_type", ["objective", "hybrid", "cartesian"])
-@pytest.mark.parametrize("objective_scores", [None, {}])
+def test_seed_requires_at_least_one_named_objective(frontier_type):
+    evaluation = ValsetEvaluation(
+        outputs_by_val_id={0: "a", 1: "b"},
+        scores_by_val_id={0: 0.5, 1: 0.0},
+        objective_scores_by_val_id={0: {}, 1: {}},
+    )
+    with pytest.raises(ValueError, match="requires objective_scores"):
+        state_mod.GEPAState({"prompt": "seed"}, evaluation, frontier_type=frontier_type)
+
+    # An objective may be sparse and its only score may be zero.
+    evaluation.objective_scores_by_val_id = {0: {}, 1: {"accuracy": 0.0}}
+    state = state_mod.GEPAState({"prompt": "seed"}, evaluation, frontier_type=frontier_type)
+    assert state.objective_pareto_front == {"accuracy": 0.0}
+
+
+@pytest.mark.parametrize("frontier_type", ["objective", "hybrid", "cartesian"])
+@pytest.mark.parametrize("objective_scores", [None, {}, {0: {}}])
 def test_missing_objectives_do_not_admit_a_candidate(tmp_path, frontier_type, objective_scores):
     seed_evaluation = ValsetEvaluation(
         outputs_by_val_id={0: "seed output"},
